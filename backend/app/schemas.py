@@ -147,12 +147,14 @@ class ArxivPaper(BaseModel):
     comment: str | None = None
     journal_ref: str | None = None
     doi: str | None = None
-    source: Literal["arxiv", "biorxiv", "doi"] = "arxiv"
+    source: Literal["arxiv", "biorxiv", "pubmed", "doi"] = "arxiv"
 
     @property
     def abs_url(self) -> str:
         if self.source == "biorxiv":
             return f"https://www.biorxiv.org/content/{self.id}v{self.version}"
+        if self.source == "pubmed":
+            return f"https://pubmed.ncbi.nlm.nih.gov/{self.id}/"
         if self.source == "doi":
             return f"https://doi.org/{self.id}"
         return f"https://arxiv.org/abs/{self.id}"
@@ -161,9 +163,16 @@ class ArxivPaper(BaseModel):
     def pdf_url(self) -> str:
         if self.source == "biorxiv":
             return f"{self.abs_url}.full.pdf"
+        if self.source == "pubmed":
+            return f"https://doi.org/{self.doi}" if self.doi else self.abs_url  # the publisher's page links its PDF
         if self.source == "doi":
             return self.abs_url  # the publisher's page links its PDF
         return f"https://arxiv.org/pdf/{self.id}"
+
+    @property
+    def read_url(self) -> str:
+        """Where Add to library reads the paper from: PubMed's page has only the abstract, so the publisher's."""
+        return self.pdf_url if self.source == "pubmed" else self.abs_url
 
 
 class TutorReply(BaseModel):

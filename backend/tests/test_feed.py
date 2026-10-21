@@ -6,7 +6,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import arxiv, biorxiv, db, extract, feed, llm
+from app import arxiv, biorxiv, db, extract, feed, llm, pubmed
 from app.main import app
 from app.schemas import Paper, Pitch, Pitches
 from helpers import COSMOLOGY, FRIDAY, QUBITS, THURSDAY, arxiv_paper
@@ -27,10 +27,19 @@ PREPRINTS = [
     arxiv_paper("10.64898/2026.10.15.000002", "Long-read assembly of the axolotl genome", category="Genomics").model_copy(update={"source": "biorxiv"}),
 ]
 
+# Friday on PubMed: a BACH1 paper, also found by an iron search, and an iron one.
+ARTICLES = [
+    arxiv_paper("42844347", "Cysteine-based molecular switches: KEAP1 and BACH1", category="BACH1").model_copy(
+        update={"source": "pubmed", "doi": "10.1007/s00204-026-04562-1", "journal_ref": "Arch Toxicol", "categories": ["BACH1", "iron"]}
+    ),
+    arxiv_paper("42883446", "The red blood cell-liver axis", category="iron").model_copy(update={"source": "pubmed"}),
+]
+
 
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch):
-    """An empty For you, with arXiv replaced by LISTING (recent) and MINE (by id), and bioRxiv by PREPRINTS."""
+    """An empty For you, with arXiv replaced by LISTING (recent) and MINE (by id), bioRxiv by PREPRINTS and PubMed by
+    ARTICLES."""
     with db.lock, db.conn:
         for table in ("papers", "pitches", "arxiv_papers", "feed_signals", "feed_meta"):
             db.conn.execute(f"DELETE FROM {table}")
@@ -46,6 +55,10 @@ def fresh(monkeypatch):
         calls["fetched"].append(("biorxiv", subjects, days))
         return [p for p in PREPRINTS if p.categories[0] in subjects]
 
+    def recent_articles(topics, days):
+        calls["fetched"].append(("pubmed", topics, days))
+        return [p.model_copy(update={"categories": [t for t in p.categories if t in topics]}) for p in ARTICLES if set(p.categories) & set(topics)]
+
     def by_ids(ids):
         calls["by_ids"].append(ids)
         return [p for p in MINE if p.id in ids]
@@ -53,6 +66,7 @@ def fresh(monkeypatch):
     monkeypatch.setattr(arxiv, "recent", recent)
     monkeypatch.setattr(arxiv, "by_ids", by_ids)
     monkeypatch.setattr(biorxiv, "recent", recent_preprints)
+    monkeypatch.setattr(pubmed, "recent", recent_articles)
     return calls
 
 
@@ -156,12 +170,12 @@ def an_hour_late(source="arxiv"):
     db.set_meta(f"fetched:{source}", json.dumps({**last, "at": (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()}))
 
 
-# --- Sources: what to follow on arXiv and bioRxiv ---
+# --- Sources: what to follow on arXiv, bioRxiv and PubMed ---
 
 
 def test_sources_start_from_feed_categories_and_are_checked(fresh):
     options = client.get("/feed/sources").json()
-    assert options["selected"] == {"arxiv": ["astro-ph.CO"], "biorxiv": []}
+    assert options["selected"] == {"arxiv": ["astro-ph.CO"], "biorxiv": [], "pubmed": []}
     assert options["arxiv"][0]["group"] == "Astrophysics"
     assert {"code": "astro-ph.CO", "name": "Cosmology and Nongalactic Astrophysics"} in options["arxiv"][0]["categories"]
     assert "Neuroscience" in options["biorxiv"] and "Epidemiology" not in options["biorxiv"]  # medRxiv's now
@@ -176,7 +190,7 @@ def test_sources_start_from_feed_categories_and_are_checked(fresh):
 def test_following_biorxiv_adds_its_papers_without_refetching_arxiv(fresh):
     client.get("/feed")
     chosen = client.put("/feed/sources", json={"arxiv": ["astro-ph.CO"], "biorxiv": ["Neuroscience"]}).json()
-    assert chosen == {"arxiv": ["astro-ph.CO"], "biorxiv": ["Neuroscience"]}
+    assert chosen == {"arxiv": ["astro-ph.CO"], "biorxiv": ["Neuroscience"], "pubmed": []}
     data = client.get("/feed").json()
     assert data["sources"] == chosen
     papers = {p["id"]: p for p in data["papers"]}
@@ -207,6 +221,46 @@ def test_biorxiv_papers_in_the_library_are_matched_by_doi(fresh):
     assert data["papers"][0]["library_id"] and data["learning"]["positives"] == 1
     assert not any("10.64898/2026.10.15.000001" in ids for ids in fresh["by_ids"])  # never looked up on arXiv
     assert feed.biorxiv_doi("https://www.biorxiv.org/content/10.1101/123456v2.full.pdf") == "10.1101/123456"
+
+
+
+def test_following_pubmed_topics(fresh):
+    chosen = client.put("/feed/sources", json={"arxiv": [], "pubmed": ["  BACH1 ", "", "BACH1"]}).json()
+    assert chosen == {"arxiv": [], "biorxiv": [], "pubmed": ["BACH1"]}  # trimmed, blanks and repeats dropped
+    [paper] = client.get("/feed").json()["papers"]  # not the iron paper
+    assert (paper["id"], paper["source"], paper["categories"]) == ("42844347", "pubmed", ["BACH1"])
+    assert paper["abs_url"] == "https://pubmed.ncbi.nlm.nih.gov/42844347/"
+    assert paper["read_url"] == "https://doi.org/10.1007/s00204-026-04562-1"  # Add to library reads the full text
+    assert fresh["fetched"] == [("pubmed", ["BACH1"], feed.FIRST_DAYS)]
+
+    client.put("/feed/sources", json={"pubmed": ["BACH1", "iron"]})
+    assert {p["id"] for p in client.get("/feed").json()["papers"]} == {"42844347", "42883446"}
+    assert fresh["fetched"][1:] == [("pubmed", ["iron"], feed.FIRST_DAYS)]  # only the new topic's month
+    an_hour_late("pubmed")
+    client.get("/feed")
+    assert fresh["fetched"][2:] == [("pubmed", ["BACH1", "iron"], feed.DAYS)]
+
+
+def test_pubmed_topics_are_checked(fresh):
+    too_many = client.put("/feed/sources", json={"pubmed": [f"gene{i}" for i in range(feed.MAX_TOPICS + 1)]})
+    too_long = client.put("/feed/sources", json={"pubmed": ["x" * (pubmed.MAX_TOPIC_LENGTH + 1)]})
+    assert too_many.status_code == too_long.status_code == 400 and "at most" in too_long.json()["detail"]["message"]
+    blank = client.put("/feed/sources", json={"arxiv": [], "pubmed": ["  "]})
+    assert blank.status_code == 400 and "PubMed topic" in blank.json()["detail"]["message"]
+
+
+def test_stored_sources_from_before_pubmed_still_load(fresh):
+    db.set_meta("sources", json.dumps({"arxiv": ["gr-qc"], "biorxiv": ["Genomics"]}))
+    assert feed.sources() == {"arxiv": ["gr-qc"], "biorxiv": ["Genomics"], "pubmed": []}
+
+
+def test_pubmed_papers_in_the_library_are_matched_by_doi_or_pmid(fresh):
+    client.put("/feed/sources", json={"pubmed": ["BACH1", "iron"]})
+    db.save(Paper(url="https://doi.org/10.1007/S00204-026-04562-1", title="Switches", authors=[]))  # DOIs ignore case
+    db.save(Paper(url="https://pubmed.ncbi.nlm.nih.gov/42883446/", title="Axis", authors=[]))
+    data = client.get("/feed").json()
+    assert all(p["library_id"] for p in data["papers"]) and data["learning"]["positives"] == 2
+    assert not fresh["by_ids"]  # never looked up on arXiv
 
 
 def test_summaries_are_written_once_from_your_papers(fresh, monkeypatch):
