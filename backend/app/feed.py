@@ -1,11 +1,11 @@
-"""For you: each day's new papers in your arXiv categories and bioRxiv subjects, ranked for you, with a daily goal and a
-streak.
+"""For you: each day's new papers in your arXiv categories, bioRxiv subjects and PubMed topics, ranked for you, with a
+daily goal and a streak.
 
-Papers come straight from the arXiv API (app/arxiv.py) and the bioRxiv API (app/biorxiv.py), at most once an hour; you
-pick what to follow in the tab's Sources panel. The ranking is app/ranker.py. It learns
+Papers come straight from the arXiv API (app/arxiv.py), the bioRxiv API (app/biorxiv.py) and PubMed (app/pubmed.py), at
+most once an hour; you pick what to follow in the tab's Sources panel. The ranking is app/ranker.py. It learns
 from your own papers ("Your papers" in the tab: arXiv ids, or an INSPIRE profile, app/profiles.py, re-checked
 daily), your Zotero library (a linked BibTeX export, app/zotero.py), More like this / Not for me, the papers you
-open, and every library paper that's on arXiv or bioRxiv.
+open, and every library paper that's on arXiv, bioRxiv or PubMed.
 FEED_CATEGORIES in backend/.env sets the arXiv categories followed until you pick some (default astro-ph.CO).
 """
 
@@ -20,14 +20,15 @@ from pathlib import Path
 
 import httpx
 
-from . import arxiv, biorxiv, db, profiles, published, ranker, zotero
+from . import arxiv, biorxiv, db, pubmed, profiles, published, ranker, zotero
 from .schemas import ArxivPaper
 
 log = logging.getLogger(__name__)
 
 DEFAULT_CATEGORIES = os.environ.get("FEED_CATEGORIES", "astro-ph.CO").split()
-FETCHERS = {"arxiv": arxiv, "biorxiv": biorxiv}  # source -> its module, with recent(categories, days)
-NAMES = {"arxiv": "arXiv", "biorxiv": "bioRxiv"}
+FETCHERS = {"arxiv": arxiv, "biorxiv": biorxiv, "pubmed": pubmed}  # source -> its module, with recent(categories, days)
+NAMES = {"arxiv": "arXiv", "biorxiv": "bioRxiv", "pubmed": "PubMed"}
+MAX_TOPICS = 20
 REFRESH_EVERY = timedelta(hours=1)
 PROFILE_SYNC_EVERY = timedelta(days=1)  # how often linked profiles are checked for new papers
 # Days of papers to fetch the first time, then on each refresh. The first fetch also gives the ranking its "not liked"
@@ -41,6 +42,8 @@ ARXIV_URL = re.compile(rf"arxiv\.org/(?:abs|pdf|html)/({ARXIV_ID})(?:v\d+)?", re
 ARXIV_CLAIM = re.compile(rf"^(?:arxiv:)?\s*({ARXIV_ID})(?:v\d+)?$", re.I)
 # bioRxiv DOIs: 10.1101/2026.10.07.757433 (and 10.64898/... since late 2025), or 10.1101/123456 before 2020
 BIORXIV_URL = re.compile(r"biorxiv\.org/content/(10\.\d{4,9}/(?:\d{4}\.\d{2}\.\d{2}\.)?\d+)", re.I)
+PUBMED_URL = re.compile(r"pubmed\.ncbi\.nlm\.nih\.gov/(\d+)", re.I)
+DOI_URL = re.compile(r"doi\.org/(10\.\d{4,9}/\S+?)/?$", re.I)
 
 refresh_lock = threading.Lock()
 sync_lock = threading.Lock()
@@ -67,6 +70,11 @@ def arxiv_id(url: str, claimed: str | None = None) -> str | None:
 def biorxiv_doi(url: str) -> str | None:
     """A bioRxiv preprint's DOI, from its URL (any version, abstract or PDF)."""
     return m.group(1) if (m := BIORXIV_URL.search(url)) else None
+
+
+def pubmed_id(url: str) -> str | None:
+    """A PubMed paper's PMID, from its PubMed page's URL."""
+    return m.group(1) if (m := PUBMED_URL.search(url)) else None
 
 
 def ids_in(text: str) -> list[str]:
@@ -140,18 +148,23 @@ def profile() -> dict:
 
 
 def sources() -> dict[str, list[str]]:
-    """{"arxiv": categories, "biorxiv": subjects}, as picked in the Sources panel; until then FEED_CATEGORIES."""
-    return json.loads(db.get_meta("sources") or "null") or {"arxiv": DEFAULT_CATEGORIES, "biorxiv": []}
+    """{"arxiv": categories, "biorxiv": subjects, "pubmed": topics}, as picked in the Sources panel; until then
+    FEED_CATEGORIES."""
+    return {"arxiv": DEFAULT_CATEGORIES, "biorxiv": [], "pubmed": [], **json.loads(db.get_meta("sources") or "{}")}
 
 
-def set_sources(categories: list[str], subjects: list[str]) -> dict[str, list[str]]:
-    """Follow these arXiv categories and bioRxiv subjects. The next refresh fetches FIRST_DAYS of any new ones."""
-    chosen = {"arxiv": list(dict.fromkeys(categories)), "biorxiv": list(dict.fromkeys(subjects))}
+def set_sources(categories: list[str], subjects: list[str], topics: list[str] = ()) -> dict[str, list[str]]:
+    """Follow these arXiv categories, bioRxiv subjects and PubMed topics (searches). The next refresh fetches
+    FIRST_DAYS of any new ones."""
+    topics = [" ".join(t.split()) for t in topics]
+    chosen = {"arxiv": list(dict.fromkeys(categories)), "biorxiv": list(dict.fromkeys(subjects)), "pubmed": list(dict.fromkeys(t for t in topics if t))}
     unknown = [c for c in chosen["arxiv"] if c not in arxiv.CATEGORIES] + [s for s in chosen["biorxiv"] if s not in biorxiv.SUBJECTS]
     if unknown:
         raise FeedError("bad_request", f"For you doesn't know {', '.join(unknown)}.")
+    if len(chosen["pubmed"]) > MAX_TOPICS or any(len(t) > pubmed.MAX_TOPIC_LENGTH for t in chosen["pubmed"]):
+        raise FeedError("bad_request", f"Follow at most {MAX_TOPICS} PubMed topics, each under {pubmed.MAX_TOPIC_LENGTH} characters.")
     if not any(chosen.values()):
-        raise FeedError("bad_request", "Pick at least one arXiv category or bioRxiv subject.")
+        raise FeedError("bad_request", "Pick at least one arXiv category or bioRxiv subject, or add a PubMed topic.")
     db.set_meta("sources", json.dumps(chosen))
     return chosen
 
@@ -162,6 +175,7 @@ def source_options() -> dict:
         "arxiv": [{"group": g, "categories": [{"code": c, "name": n} for c, n in cats.items()]} for g, cats in arxiv.CATEGORY_GROUPS.items()],
         "biorxiv": biorxiv.SUBJECTS,
         "selected": sources(),
+        "max_topics": MAX_TOPICS,
     }
 
 
@@ -399,7 +413,7 @@ class State:
     ):
         self.stored = stored
         self.kinds = {k: [i for i, kind in signals if kind == k] for k in ("up", "down", "click", "mine", "zotero")}  # newest first
-        self.library = library  # arXiv id or bioRxiv DOI -> library paper id
+        self.library = library  # arXiv id, bioRxiv DOI or PMID -> library paper id
         self.sources = follows
         # Papers in a day's feed: from a daily listing, in a category you follow on that source.
         wanted = {source: set(cats) for source, cats in follows.items()}
@@ -407,11 +421,15 @@ class State:
 
     @classmethod
     def load(cls) -> "State":
+        stored = {p.id: (p, listed) for p, listed in db.all_arxiv()}
+        # PubMed papers are added to the library from their publisher's page, so they're matched by DOI.
+        pmids = {p.doi.lower(): p.id for p, _ in stored.values() if p.source == "pubmed" and p.doi}
         library = {}
         for pid, url, claimed in db.sources():
-            if key := arxiv_id(url, claimed) or biorxiv_doi(url):
+            doi = m.group(1).lower() if (m := DOI_URL.search(url)) else None
+            if key := arxiv_id(url, claimed) or biorxiv_doi(url) or pubmed_id(url) or pmids.get(doi):
                 library.setdefault(key, pid)
-        return cls({p.id: (p, listed) for p, listed in db.all_arxiv()}, db.signals(), library, sources())
+        return cls(stored, db.signals(), library, sources())
 
     def papers_for(self, ids: list[str]) -> list[ArxivPaper]:
         return [self.stored[i][0] for i in ids if i in self.stored]
@@ -456,8 +474,8 @@ class State:
 
     def fetch_missing(self, ids) -> int:
         """Store any of these papers we don't have yet (older papers of yours, library papers), fetched by id.
-        Returns how many were stored; ids arXiv doesn't know are remembered and not asked for again. bioRxiv papers
-        only come from the daily fetch, so their DOIs are skipped."""
+        Returns how many were stored; ids arXiv doesn't know are remembered and not asked for again. bioRxiv and
+        PubMed papers only come from the daily fetch, so their DOIs and PMIDs are skipped."""
         unknown = set((db.get_meta("not_on_arxiv") or "").split())
         missing = sorted(i for i in ids if i not in self.stored and i not in unknown and re.fullmatch(ARXIV_ID, i))
         if not missing:
@@ -475,6 +493,7 @@ def paper_json(p: ArxivPaper, *, rank: int, score: float | None, reasons: dict |
         "rank": rank,
         "abs_url": p.abs_url,
         "pdf_url": p.pdf_url,
+        "read_url": p.read_url,
         "score": score,
         "reasons": reasons,
         "feedback": feedback,

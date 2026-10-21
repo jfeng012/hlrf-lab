@@ -302,6 +302,8 @@ input[type="search"] { width: 100%; }
 .fy-checks label { display: flex; align-items: baseline; gap: 7px; line-height: 1.35; cursor: pointer; }
 .fy-checks input { flex: none; margin: 0; accent-color: var(--ink); transform: translateY(2px); }
 .fy-checks code { margin-right: 2px; font-size: 12px; color: var(--muted); }
+.fy-topics { display: block; color: var(--muted); line-height: 1.4; }
+.fy-topics textarea { display: block; box-sizing: border-box; width: 100%; margin-top: 6px; padding: 7px 10px; font: 0.95em/1.45 ui-monospace, monospace; color: var(--ink); background: transparent; border: 1px solid var(--border-strong); border-radius: var(--radius); resize: vertical; }
 .fy-sources-form .fy-primary { margin-top: 2px; }
 .fy-sources-form .fy-primary:disabled { cursor: default; opacity: 0.5; }
 

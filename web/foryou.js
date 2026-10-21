@@ -64,7 +64,7 @@ async function forYou(day) {
           ${feed.older ? `<a href="#/for-you/${feed.older}" rel="prev"><span aria-hidden="true">‹</span> ${dateLabel(feed.older)}</a>` : ""}
           ${feed.newer ? `<a href="#/for-you/${feed.newer}" rel="next">${dateLabel(feed.newer)} <span aria-hidden="true">›</span></a>` : ""}
         </nav>
-        <p class="fy-sub">${feed.papers.length} papers in <button type="button" class="fy-sources-link" data-sources title="Change which arXiv and bioRxiv categories you follow">${esc(sourceLabel(feed.sources))}</button>, ${ORDER[feed.method]}.</p>
+        <p class="fy-sub">${feed.papers.length} papers in <button type="button" class="fy-sources-link" data-sources title="Change which arXiv and bioRxiv categories and PubMed topics you follow">${esc(sourceLabel(feed.sources))}</button>, ${ORDER[feed.method]}.</p>
       </header>
       <section class="fy-goal" aria-live="polite"></section>
       ${sourcesPanel(feed.sources)}
@@ -91,9 +91,14 @@ async function forYou(day) {
 
 // --- rendering ---
 
+const SITES = { arxiv: "arXiv", biorxiv: "bioRxiv", pubmed: "PubMed" };
+
 function paperEntry(p, full) {
-  const site = p.source === "biorxiv" ? "bioRxiv" : "arXiv";
-  const meta = [p.source === "biorxiv" && site, p.categories.join(", "), p.comment].filter(Boolean).map(esc).join('<span class="sep"></span>');
+  const site = SITES[p.source] ?? "arXiv";
+  const meta = [p.source !== "arxiv" && site, p.source === "pubmed" && p.journal_ref, p.categories.join(", "), p.comment]
+    .filter(Boolean)
+    .map(esc)
+    .join('<span class="sep"></span>');
   return `
     <li class="fy-paper ${full ? "pick" : "brief"}${sortedClass(p)}" data-id="${esc(p.id)}">
       ${p.score != null ? `<span class="fy-rank" aria-hidden="true">${p.rank}</span>` : ""}
@@ -291,12 +296,12 @@ async function addToLibrary(root, li, p, moveOn) {
     const meta = {
       citation_title: [p.title],
       citation_author: p.authors,
-      ...(p.source === "biorxiv" ? {} : { citation_arxiv_id: [p.id] }),
+      ...(p.source === "arxiv" ? { citation_arxiv_id: [p.id] } : {}),
       citation_pdf_url: [p.pdf_url],
       citation_date: [p.published.slice(0, 10)],
       ...(p.doi ? { citation_doi: [p.doi] } : {}),
     };
-    const saved = await api("/papers", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ url: p.abs_url, meta }) });
+    const saved = await api("/papers", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ url: p.read_url, meta }) });
     p.library_id = saved.id;
     button.outerHTML = libraryControl(p);
     // Library papers already count as liked; this also gets the new goal progress back.
@@ -346,12 +351,13 @@ document.addEventListener("keydown", (e) => {
   if (target) card.querySelector(target)?.click();
 });
 
-// --- sources: the arXiv categories and bioRxiv subjects each day's papers come from ---
+// --- sources: the arXiv categories, bioRxiv subjects and PubMed topics each day's papers come from ---
 
 function sourceLabel(sources) {
   const parts = [];
   if (sources.arxiv.length) parts.push(`${joinAnd(sources.arxiv)} on arXiv`);
   if (sources.biorxiv.length) parts.push(`${joinAnd(sources.biorxiv)} on bioRxiv`);
+  if (sources.pubmed.length) parts.push(`${joinAnd(sources.pubmed.map((t) => `“${t}”`))} on PubMed`);
   return joinAnd(parts);
 }
 
@@ -359,7 +365,7 @@ function sourceLabel(sources) {
 function sourcesPanel(sources, open = false) {
   return `
     <details class="fy-mine fy-sources"${open || sourcesFlash !== null ? " open" : ""}>
-      <summary>arXiv and bioRxiv categories <span class="fy-mine-count">${sources.arxiv.length + sources.biorxiv.length}</span></summary>
+      <summary>arXiv, bioRxiv and PubMed sources <span class="fy-mine-count">${sources.arxiv.length + sources.biorxiv.length + sources.pubmed.length}</span></summary>
       <p class="fy-mine-help">Pick where each day’s papers come from. A new category brings in its last month of papers, which can take a minute.</p>
       <form class="fy-sources-form">
         <div class="fy-sources-pick"></div>
@@ -369,7 +375,7 @@ function sourcesPanel(sources, open = false) {
     </details>`;
 }
 
-function sourcePicker({ arxiv, biorxiv, selected }) {
+function sourcePicker({ arxiv, biorxiv, selected, max_topics }) {
   const on = new Set([...selected.arxiv, ...selected.biorxiv]);
   const box = (name, value, label) => `<label><input type="checkbox" name="${name}" value="${esc(value)}"${on.has(value) ? " checked" : ""} /> <span>${label}</span></label>`;
   // arXiv's groups start folded, except those you already follow something in.
@@ -384,6 +390,11 @@ function sourcePicker({ arxiv, biorxiv, selected }) {
     <fieldset><legend>arXiv</legend>${groups.join("")}</fieldset>
     <fieldset><legend>bioRxiv <span class="fy-group-count"></span></legend>
       <div class="fy-checks">${biorxiv.map((s) => box("biorxiv", s, esc(s))).join("")}</div>
+    </fieldset>
+    <fieldset><legend>PubMed topics <span class="fy-group-count"></span></legend>
+      <label class="fy-topics">One PubMed search per line, at most ${max_topics}: a gene, a disease, an author or any query, e.g. <code>BACH1</code> or <code>"heme oxygenase"[MeSH]</code>.
+        <textarea name="pubmed" rows="3" spellcheck="false">${esc(selected.pubmed.join("\n"))}</textarea>
+      </label>
     </fieldset>`;
 }
 
@@ -391,10 +402,13 @@ function sourcePicker({ arxiv, biorxiv, selected }) {
 function countPicked(form) {
   form.querySelectorAll(".fy-group, fieldset").forEach((el) => {
     const count = el.querySelector(":scope > summary .fy-group-count, :scope > legend .fy-group-count");
-    const n = el.querySelectorAll("input:checked").length;
+    const topics = el.querySelector("textarea");
+    const n = topics ? topicLines(topics).length : el.querySelectorAll("input:checked").length;
     if (count) count.textContent = n ? `${n} picked` : "";
   });
 }
+
+const topicLines = (textarea) => textarea.value.split("\n").map((t) => t.trim()).filter(Boolean);
 
 function wireSources(root) {
   sourcesFlash = null;
@@ -423,14 +437,14 @@ function wireSources(root) {
     panel.open = true;
     panel.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   });
-  form.addEventListener("change", () => countPicked(form));
+  form.addEventListener("input", () => countPicked(form));
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const picked = (name) => [...form.querySelectorAll(`input[name="${name}"]:checked`)].map((i) => i.value);
     button.disabled = true;
     message.textContent = "Saving, and fetching papers from anything new…";
     try {
-      const body = JSON.stringify({ arxiv: picked("arxiv"), biorxiv: picked("biorxiv") });
+      const body = JSON.stringify({ arxiv: picked("arxiv"), biorxiv: picked("biorxiv"), pubmed: topicLines(form.querySelector('textarea[name="pubmed"]')) });
       const chosen = await api("/feed/sources", { method: "PUT", headers: JSON_HEADERS, body });
       sourcesFlash = `Saved. Papers now come from ${sourceLabel(chosen)}.`;
       await rerank();

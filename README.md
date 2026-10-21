@@ -59,7 +59,7 @@ Duolingo-style questions about each paper. **Show me the proof** jumps to the ex
 <img src="docs/images/quiz.png" alt="A revision quiz" width="760">
 
 ### 🧪 And more
-- **For you**: each day's new arXiv and bioRxiv papers, ranked for you, with a two-line pitch for each.
+- **For you**: each day's new arXiv, bioRxiv and PubMed papers, ranked for you, with a two-line pitch for each. On PubMed you follow topics (any PubMed search, such as `BACH1`), as [Biomed News](https://biomed.news) reports do.
 - **My learning**: a learner profile that the notes, tutor and quizzes adapt to.
 - **Journal club**: your papers become PhD-student agents that meet in rounds. In round 1 they compare every pair of papers, debate where they disagree and propose research directions and hypotheses. In round 2 each paper's agent critiques the hypotheses before they are ranked. Every quote is checked against the papers.
 
