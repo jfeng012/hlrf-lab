@@ -133,21 +133,25 @@ class Pitches(BaseModel):
 
 
 class ArxivPaper(BaseModel):
-    """A paper as For you stores and ranks it: from arXiv (app/arxiv.py) or bioRxiv (app/biorxiv.py), or one of your
-    published papers that isn't on arXiv (source "doi", app/published.py)."""
+    """A paper as For you stores and ranks it: from arXiv (app/arxiv.py), bioRxiv (app/biorxiv.py), PubMed
+    (app/pubmed.py) or a journal's feed (app/feeds.py), or one of your published papers that isn't on arXiv (source
+    "doi", app/published.py)."""
 
-    id: str  # arXiv: without the version, 2410.01234 or hep-th/0101001; bioRxiv and published papers: the DOI
+    # arXiv: without the version, 2410.01234 or hep-th/0101001; PubMed: the PMID; others: the DOI (a feed's paper
+    # without one: its link)
+    id: str
     version: int = 1
     title: str
     abstract: str
     authors: list[str]
-    categories: list[str]  # primary first; a bioRxiv paper has one, its subject
+    categories: list[str]  # primary first; bioRxiv: its subject; PubMed: the topics, feeds: the feed links it was found by
     published: datetime
     listing_date: date  # the day it appears in For you: arXiv's daily "new" listing, or the weekday bioRxiv posted it
     comment: str | None = None
     journal_ref: str | None = None
     doi: str | None = None
-    source: Literal["arxiv", "biorxiv", "pubmed", "doi"] = "arxiv"
+    source: Literal["arxiv", "biorxiv", "pubmed", "feeds", "doi"] = "arxiv"
+    url: str | None = None  # a feed's paper: its page on the journal's site
 
     @property
     def abs_url(self) -> str:
@@ -155,6 +159,8 @@ class ArxivPaper(BaseModel):
             return f"https://www.biorxiv.org/content/{self.id}v{self.version}"
         if self.source == "pubmed":
             return f"https://pubmed.ncbi.nlm.nih.gov/{self.id}/"
+        if self.source == "feeds":
+            return self.url or f"https://doi.org/{self.doi}"
         if self.source == "doi":
             return f"https://doi.org/{self.id}"
         return f"https://arxiv.org/abs/{self.id}"
@@ -165,7 +171,7 @@ class ArxivPaper(BaseModel):
             return f"{self.abs_url}.full.pdf"
         if self.source == "pubmed":
             return f"https://doi.org/{self.doi}" if self.doi else self.abs_url  # the publisher's page links its PDF
-        if self.source == "doi":
+        if self.source in ("feeds", "doi"):
             return self.abs_url  # the publisher's page links its PDF
         return f"https://arxiv.org/pdf/{self.id}"
 

@@ -6,7 +6,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import arxiv, biorxiv, db, extract, feed, llm, pubmed
+from app import arxiv, biorxiv, db, extract, feed, feeds, llm, pubmed
 from app.main import app
 from app.schemas import Paper, Pitch, Pitches
 from helpers import COSMOLOGY, FRIDAY, QUBITS, THURSDAY, arxiv_paper
@@ -35,16 +35,28 @@ ARTICLES = [
     arxiv_paper("42883446", "The red blood cell-liver axis", category="iron").model_copy(update={"source": "pubmed"}),
 ]
 
+# Friday in two journals' feeds: a Science paper and an article from a pasted feed.
+SCIENCE = feeds.PRESETS["General science"]["Science"]
+PASTED = "https://journal.example/rss"
+FEED_PAPERS = [
+    arxiv_paper("10.1126/science.adt1992", "Thermodynamic origin of the phonon Hall effect", category=SCIENCE).model_copy(
+        update={"source": "feeds", "doi": "10.1126/science.adt1992", "journal_ref": "Science", "url": "https://www.science.org/doi/10.1126/science.adt1992"}
+    ),
+    arxiv_paper("https://journal.example/a/1", "A paper with no DOI", category=PASTED).model_copy(
+        update={"source": "feeds", "journal_ref": "Example Letters", "url": "https://journal.example/a/1"}
+    ),
+]
+
 
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch):
-    """An empty For you, with arXiv replaced by LISTING (recent) and MINE (by id), bioRxiv by PREPRINTS and PubMed by
-    ARTICLES."""
+    """An empty For you, with arXiv replaced by LISTING (recent) and MINE (by id), bioRxiv by PREPRINTS, PubMed by
+    ARTICLES and feeds by FEED_PAPERS (PASTED is a feed; other pasted links aren't)."""
     with db.lock, db.conn:
         for table in ("papers", "pitches", "arxiv_papers", "feed_signals", "feed_meta"):
             db.conn.execute(f"DELETE FROM {table}")
     monkeypatch.setattr(feed, "corpus", None)
-    calls = {"recent": 0, "fetched": [], "by_ids": []}
+    calls = {"recent": 0, "fetched": [], "by_ids": [], "checked": []}
 
     def recent(categories, days):
         calls["recent"] += 1
@@ -59,6 +71,16 @@ def fresh(monkeypatch):
         calls["fetched"].append(("pubmed", topics, days))
         return [p.model_copy(update={"categories": [t for t in p.categories if t in topics]}) for p in ARTICLES if set(p.categories) & set(topics)]
 
+    def recent_journal(urls, days):
+        calls["fetched"].append(("feeds", urls, days))
+        return [p for p in FEED_PAPERS if p.categories[0] in urls]
+
+    def check(url):
+        calls["checked"].append(url)
+        if url != PASTED:
+            raise feeds.FeedError(f"{url} has no papers in it. Is it an RSS or Atom feed?")
+        return "Example Letters"
+
     def by_ids(ids):
         calls["by_ids"].append(ids)
         return [p for p in MINE if p.id in ids]
@@ -67,6 +89,8 @@ def fresh(monkeypatch):
     monkeypatch.setattr(arxiv, "by_ids", by_ids)
     monkeypatch.setattr(biorxiv, "recent", recent_preprints)
     monkeypatch.setattr(pubmed, "recent", recent_articles)
+    monkeypatch.setattr(feeds, "recent", recent_journal)
+    monkeypatch.setattr(feeds, "check", check)
     return calls
 
 
@@ -175,7 +199,7 @@ def an_hour_late(source="arxiv"):
 
 def test_sources_start_from_feed_categories_and_are_checked(fresh):
     options = client.get("/feed/sources").json()
-    assert options["selected"] == {"arxiv": ["astro-ph.CO"], "biorxiv": [], "pubmed": []}
+    assert options["selected"] == {"arxiv": ["astro-ph.CO"], "biorxiv": [], "pubmed": [], "feeds": []}
     assert options["arxiv"][0]["group"] == "Astrophysics"
     assert {"code": "astro-ph.CO", "name": "Cosmology and Nongalactic Astrophysics"} in options["arxiv"][0]["categories"]
     assert "Neuroscience" in options["biorxiv"] and "Epidemiology" not in options["biorxiv"]  # medRxiv's now
@@ -190,9 +214,9 @@ def test_sources_start_from_feed_categories_and_are_checked(fresh):
 def test_following_biorxiv_adds_its_papers_without_refetching_arxiv(fresh):
     client.get("/feed")
     chosen = client.put("/feed/sources", json={"arxiv": ["astro-ph.CO"], "biorxiv": ["Neuroscience"]}).json()
-    assert chosen == {"arxiv": ["astro-ph.CO"], "biorxiv": ["Neuroscience"], "pubmed": []}
+    assert chosen == {"arxiv": ["astro-ph.CO"], "biorxiv": ["Neuroscience"], "pubmed": [], "feeds": [], "feed_names": {}}
     data = client.get("/feed").json()
-    assert data["sources"] == chosen
+    assert data["sources"] == {k: v for k, v in chosen.items() if k != "feed_names"}
     papers = {p["id"]: p for p in data["papers"]}
     assert set(papers) == {"2610.30001", "2610.30002", "10.64898/2026.10.15.000001"}  # not the genomics preprint
     preprint = papers["10.64898/2026.10.15.000001"]
@@ -226,7 +250,7 @@ def test_biorxiv_papers_in_the_library_are_matched_by_doi(fresh):
 
 def test_following_pubmed_topics(fresh):
     chosen = client.put("/feed/sources", json={"arxiv": [], "pubmed": ["  BACH1 ", "", "BACH1"]}).json()
-    assert chosen == {"arxiv": [], "biorxiv": [], "pubmed": ["BACH1"]}  # trimmed, blanks and repeats dropped
+    assert chosen == {"arxiv": [], "biorxiv": [], "pubmed": ["BACH1"], "feeds": [], "feed_names": {}}  # trimmed, blanks and repeats dropped
     [paper] = client.get("/feed").json()["papers"]  # not the iron paper
     assert (paper["id"], paper["source"], paper["categories"]) == ("42844347", "pubmed", ["BACH1"])
     assert paper["abs_url"] == "https://pubmed.ncbi.nlm.nih.gov/42844347/"
@@ -251,7 +275,7 @@ def test_pubmed_topics_are_checked(fresh):
 
 def test_stored_sources_from_before_pubmed_still_load(fresh):
     db.set_meta("sources", json.dumps({"arxiv": ["gr-qc"], "biorxiv": ["Genomics"]}))
-    assert feed.sources() == {"arxiv": ["gr-qc"], "biorxiv": ["Genomics"], "pubmed": []}
+    assert feed.sources() == {"arxiv": ["gr-qc"], "biorxiv": ["Genomics"], "pubmed": [], "feeds": []}
 
 
 def test_pubmed_papers_in_the_library_are_matched_by_doi_or_pmid(fresh):
@@ -261,6 +285,41 @@ def test_pubmed_papers_in_the_library_are_matched_by_doi_or_pmid(fresh):
     data = client.get("/feed").json()
     assert all(p["library_id"] for p in data["papers"]) and data["learning"]["positives"] == 2
     assert not fresh["by_ids"]  # never looked up on arXiv
+
+
+
+def test_following_journals_and_a_pasted_feed(fresh):
+    options = client.get("/feed/sources").json()
+    assert {"name": "Science", "url": SCIENCE} in options["feeds"][0]["feeds"]
+    chosen = client.put("/feed/sources", json={"arxiv": [], "feeds": [SCIENCE, f" {PASTED} "]}).json()
+    assert chosen["feeds"] == [SCIENCE, PASTED]
+    assert chosen["feed_names"] == {SCIENCE: "Science", PASTED: "Example Letters"}  # a pasted feed's own title
+    assert fresh["checked"] == [PASTED]  # presets aren't read just to be checked
+    data = client.get("/feed").json()
+    assert data["feed_names"] == chosen["feed_names"]
+    papers = {p["id"]: p for p in data["papers"]}
+    assert set(papers) == {"10.1126/science.adt1992", "https://journal.example/a/1"}
+    assert papers["10.1126/science.adt1992"]["abs_url"] == "https://www.science.org/doi/10.1126/science.adt1992"
+    assert fresh["fetched"] == [("feeds", [SCIENCE, PASTED], feed.FIRST_DAYS)]
+
+    client.put("/feed/sources", json={"feeds": [SCIENCE, PASTED]})
+    assert fresh["checked"] == [PASTED]  # checked once, when it was added
+
+
+def test_a_pasted_link_that_isnt_a_feed_is_refused(fresh):
+    bad = client.put("/feed/sources", json={"feeds": ["https://journal.example/about"]})
+    assert bad.status_code == 400 and "Is it an RSS or Atom feed?" in bad.json()["detail"]["message"]
+    assert feed.sources()["feeds"] == []  # nothing saved
+    too_many = client.put("/feed/sources", json={"feeds": [f"https://j{i}.example/rss" for i in range(feeds.MAX_FEEDS + 1)]})
+    assert too_many.status_code == 400 and "at most" in too_many.json()["detail"]["message"]
+
+
+def test_feed_papers_in_the_library_are_matched_by_doi_or_page(fresh):
+    client.put("/feed/sources", json={"feeds": [SCIENCE, PASTED]})
+    db.save(Paper(url="https://www.science.org/doi/10.1126/science.adt1992", title="Phonons", authors=[]))  # Add to library
+    db.save(Paper(url="https://journal.example/a/1", title="No DOI", authors=[]))
+    data = client.get("/feed").json()
+    assert all(p["library_id"] for p in data["papers"]) and data["learning"]["positives"] == 2
 
 
 def test_summaries_are_written_once_from_your_papers(fresh, monkeypatch):
