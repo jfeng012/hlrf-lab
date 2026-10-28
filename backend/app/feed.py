@@ -1,11 +1,12 @@
-"""For you: each day's new papers in your arXiv categories, bioRxiv subjects and PubMed topics, ranked for you, with a
-daily goal and a streak.
+"""For you: each day's new papers in your arXiv categories, bioRxiv subjects, PubMed topics and journal feeds, ranked
+for you, with a daily goal and a streak.
 
-Papers come straight from the arXiv API (app/arxiv.py), the bioRxiv API (app/biorxiv.py) and PubMed (app/pubmed.py), at
-most once an hour; you pick what to follow in the tab's Sources panel. The ranking is app/ranker.py. It learns
+Papers come straight from the arXiv API (app/arxiv.py), the bioRxiv API (app/biorxiv.py), PubMed (app/pubmed.py) and any
+site's RSS or Atom feed (app/feeds.py: Nature, Science, Cell, ...), at most once an hour; you pick what to follow in the
+tab's Sources panel. The ranking is app/ranker.py. It learns
 from your own papers ("Your papers" in the tab: arXiv ids, or an INSPIRE profile, app/profiles.py, re-checked
 daily), your Zotero library (a linked BibTeX export, app/zotero.py), More like this / Not for me, the papers you
-open, and every library paper that's on arXiv, bioRxiv or PubMed.
+open, and every library paper that For you also has.
 FEED_CATEGORIES in backend/.env sets the arXiv categories followed until you pick some (default astro-ph.CO).
 """
 
@@ -20,14 +21,15 @@ from pathlib import Path
 
 import httpx
 
-from . import arxiv, biorxiv, db, pubmed, profiles, published, ranker, zotero
+from . import arxiv, biorxiv, db, feeds, pubmed, profiles, published, ranker, zotero
 from .schemas import ArxivPaper
 
 log = logging.getLogger(__name__)
 
 DEFAULT_CATEGORIES = os.environ.get("FEED_CATEGORIES", "astro-ph.CO").split()
-FETCHERS = {"arxiv": arxiv, "biorxiv": biorxiv, "pubmed": pubmed}  # source -> its module, with recent(categories, days)
-NAMES = {"arxiv": "arXiv", "biorxiv": "bioRxiv", "pubmed": "PubMed"}
+# source -> its module, with recent(categories, days)
+FETCHERS = {"arxiv": arxiv, "biorxiv": biorxiv, "pubmed": pubmed, "feeds": feeds}
+NAMES = {"arxiv": "arXiv", "biorxiv": "bioRxiv", "pubmed": "PubMed", "feeds": "your journal feeds"}
 MAX_TOPICS = 20
 REFRESH_EVERY = timedelta(hours=1)
 PROFILE_SYNC_EVERY = timedelta(days=1)  # how often linked profiles are checked for new papers
@@ -115,6 +117,7 @@ def daily(day: date | None = None) -> dict:
         "older": next((d.isoformat() for d in days if day and d < day), None),
         "newer": next((d.isoformat() for d in reversed(days) if day and d > day), None),
         "sources": s.sources,
+        "feed_names": feed_names(s.sources["feeds"]),
         "method": "model" if model else "newest",
         "notice": notice,
         "learning": s.learning(),
@@ -148,23 +151,44 @@ def profile() -> dict:
 
 
 def sources() -> dict[str, list[str]]:
-    """{"arxiv": categories, "biorxiv": subjects, "pubmed": topics}, as picked in the Sources panel; until then
-    FEED_CATEGORIES."""
-    return {"arxiv": DEFAULT_CATEGORIES, "biorxiv": [], "pubmed": [], **json.loads(db.get_meta("sources") or "{}")}
+    """{"arxiv": categories, "biorxiv": subjects, "pubmed": topics, "feeds": feed links}, as picked in the Sources
+    panel; until then FEED_CATEGORIES."""
+    return {"arxiv": DEFAULT_CATEGORIES, "biorxiv": [], "pubmed": [], "feeds": [], **json.loads(db.get_meta("sources") or "{}")}
 
 
-def set_sources(categories: list[str], subjects: list[str], topics: list[str] = ()) -> dict[str, list[str]]:
-    """Follow these arXiv categories, bioRxiv subjects and PubMed topics (searches). The next refresh fetches
-    FIRST_DAYS of any new ones."""
+def feed_names(urls: list[str]) -> dict[str, str]:
+    """Each feed's name: a preset's, or the title a pasted feed gave when you added it."""
+    known = json.loads(db.get_meta("feed_names") or "{}")
+    return {u: feeds.PRESET_NAMES.get(u) or known.get(u) or u for u in urls}
+
+
+def set_sources(categories: list[str], subjects: list[str], topics: list[str] = (), feed_urls: list[str] = ()) -> dict[str, list[str]]:
+    """Follow these arXiv categories, bioRxiv subjects, PubMed topics (searches) and feeds (RSS or Atom links). A pasted
+    feed is read once now, to check it is one and learn its name. The next refresh fetches FIRST_DAYS of any new ones."""
     topics = [" ".join(t.split()) for t in topics]
-    chosen = {"arxiv": list(dict.fromkeys(categories)), "biorxiv": list(dict.fromkeys(subjects)), "pubmed": list(dict.fromkeys(t for t in topics if t))}
+    chosen = {
+        "arxiv": list(dict.fromkeys(categories)),
+        "biorxiv": list(dict.fromkeys(subjects)),
+        "pubmed": list(dict.fromkeys(t for t in topics if t)),
+        "feeds": list(dict.fromkeys(u.strip() for u in feed_urls if u.strip())),
+    }
     unknown = [c for c in chosen["arxiv"] if c not in arxiv.CATEGORIES] + [s for s in chosen["biorxiv"] if s not in biorxiv.SUBJECTS]
     if unknown:
         raise FeedError("bad_request", f"For you doesn't know {', '.join(unknown)}.")
     if len(chosen["pubmed"]) > MAX_TOPICS or any(len(t) > pubmed.MAX_TOPIC_LENGTH for t in chosen["pubmed"]):
         raise FeedError("bad_request", f"Follow at most {MAX_TOPICS} PubMed topics, each under {pubmed.MAX_TOPIC_LENGTH} characters.")
+    if len(chosen["feeds"]) > feeds.MAX_FEEDS:
+        raise FeedError("bad_request", f"Follow at most {feeds.MAX_FEEDS} feeds.")
     if not any(chosen.values()):
-        raise FeedError("bad_request", "Pick at least one arXiv category or bioRxiv subject, or add a PubMed topic.")
+        raise FeedError("bad_request", "Pick at least one arXiv category, bioRxiv subject or journal, or add a PubMed topic or feed.")
+    known = json.loads(db.get_meta("feed_names") or "{}")
+    for url in chosen["feeds"]:
+        if url not in feeds.PRESET_NAMES and url not in known:
+            try:
+                known[url] = feeds.check(url)
+            except feeds.FeedError as e:
+                raise FeedError("bad_request", str(e))
+    db.set_meta("feed_names", json.dumps(known))
     db.set_meta("sources", json.dumps(chosen))
     return chosen
 
@@ -174,8 +198,11 @@ def source_options() -> dict:
     return {
         "arxiv": [{"group": g, "categories": [{"code": c, "name": n} for c, n in cats.items()]} for g, cats in arxiv.CATEGORY_GROUPS.items()],
         "biorxiv": biorxiv.SUBJECTS,
+        "feeds": [{"group": g, "feeds": [{"name": n, "url": u} for n, u in group.items()]} for g, group in feeds.PRESETS.items()],
         "selected": sources(),
+        "feed_names": feed_names(sources()["feeds"]),
         "max_topics": MAX_TOPICS,
+        "max_feeds": feeds.MAX_FEEDS,
     }
 
 
@@ -413,7 +440,7 @@ class State:
     ):
         self.stored = stored
         self.kinds = {k: [i for i, kind in signals if kind == k] for k in ("up", "down", "click", "mine", "zotero")}  # newest first
-        self.library = library  # arXiv id, bioRxiv DOI or PMID -> library paper id
+        self.library = library  # a For you paper's id (arXiv id, DOI, PMID or link) -> library paper id
         self.sources = follows
         # Papers in a day's feed: from a daily listing, in a category you follow on that source.
         wanted = {source: set(cats) for source, cats in follows.items()}
@@ -422,12 +449,13 @@ class State:
     @classmethod
     def load(cls) -> "State":
         stored = {p.id: (p, listed) for p, listed in db.all_arxiv()}
-        # PubMed papers are added to the library from their publisher's page, so they're matched by DOI.
-        pmids = {p.doi.lower(): p.id for p, _ in stored.values() if p.source == "pubmed" and p.doi}
+        # PubMed and feed papers are added to the library from their publisher's page: matched by DOI or that page.
+        by_doi = {p.doi.lower(): p.id for p, _ in stored.values() if p.source in ("pubmed", "feeds") and p.doi}
+        by_url = {p.url: p.id for p, _ in stored.values() if p.url}
         library = {}
         for pid, url, claimed in db.sources():
             doi = m.group(1).lower() if (m := DOI_URL.search(url)) else None
-            if key := arxiv_id(url, claimed) or biorxiv_doi(url) or pubmed_id(url) or pmids.get(doi):
+            if key := arxiv_id(url, claimed) or biorxiv_doi(url) or pubmed_id(url) or by_doi.get(doi) or by_url.get(url):
                 library.setdefault(key, pid)
         return cls(stored, db.signals(), library, sources())
 

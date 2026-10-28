@@ -478,7 +478,7 @@ def post_feedback(arxiv_id: str, req: FeedbackRequest) -> dict:
 
 @app.get("/feed/sources")
 def get_sources() -> dict:
-    """The arXiv categories and bioRxiv subjects For you can follow, and which (and which PubMed topics) you follow now."""
+    """The arXiv categories, bioRxiv subjects and journal feeds For you offers, and what you follow now."""
     return feed.source_options()
 
 
@@ -486,11 +486,14 @@ class SourcesRequest(BaseModel):
     arxiv: list[str] = []  # category codes, e.g. astro-ph.CO
     biorxiv: list[str] = []  # subject names, e.g. Neuroscience
     pubmed: list[str] = []  # PubMed searches, e.g. BACH1 or "heme oxygenase"[MeSH]
+    feeds: list[str] = []  # RSS or Atom links: app/feeds.py's presets, or any other
 
 
 @app.put("/feed/sources")
-def put_sources(req: SourcesRequest) -> dict[str, list[str]]:
-    return feed_call(feed.set_sources, req.arxiv, req.biorxiv, req.pubmed)
+def put_sources(req: SourcesRequest) -> dict:
+    """What you follow now, and your feeds' names."""
+    chosen = feed_call(feed.set_sources, req.arxiv, req.biorxiv, req.pubmed, req.feeds)
+    return {**chosen, "feed_names": feed.feed_names(chosen["feeds"])}
 
 
 class MineRequest(BaseModel):
