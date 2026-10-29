@@ -24,15 +24,15 @@ def test_web_files_are_revalidated_on_every_load():
     from app.main import app
 
     client = TestClient(app)
-    for path in ("/", "/club.js", "/style.css"):
+    for path in ("/", "/app.js", "/style.css"):
         res = client.get(path)
         assert res.status_code == 200
         assert res.headers["cache-control"] == "no-cache"
 
 
-# The handwriting is for what's drawn on the paper (doodle notes, figure scribbles, whiteboard text); the interface
+# The handwriting is for what's drawn on the paper (doodle notes, figure scribbles); the interface
 # around it uses the plain sans (web/style.css). New views get .title headings and the shared tokens instead.
-PAPER_HANDWRITING = {".note", ".marks text, .abstract-slide .mark-text", ".ink-text"}
+PAPER_HANDWRITING = {".note", ".marks text, .abstract-slide .mark-text"}
 
 
 def test_handwriting_only_on_the_paper():

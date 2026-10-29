@@ -1,84 +1,88 @@
-<p align="center"><img src="docs/images/banner.png" alt="HLRF: human learning + reinforced feedback. Team Seedless Grapes: Alex, Chiyun, Jacky, Jialin, Richard" width="760"></p>
-
 # HLRF: understand a paper in five minutes
 
-**Human learning + reinforced feedback.** Save any paper from Chrome. HLRF turns it into a paper you can actually get through. Hand-drawn notes sit on top of the original PDF, a tutor answers your questions, Duolingo-style quizzes make it stick, and AI agents check whether the results hold up.
+HLRF turns a research paper into something you can get through quickly. It writes plain-language notes over the original PDF, answers your questions about any passage, quizzes you, and finds new papers for you each day.
 
-AI now discovers faster than we can read. Duolingo showed that people can learn hard things when learning is gamified and immersive. HLRF puts the two together: discovery at AI speed, paired with learning that sticks.
+It runs on your own computer. You open it in your browser at http://localhost:8000.
 
-<p align="center"><img src="docs/images/problem.png" alt="The problem: AI discovers faster than we can read; Duolingo cracked hard learning; can we get the best of both worlds?" width="760"></p>
+## What you need
 
-## Quick start
+- **[uv](https://docs.astral.sh/uv/getting-started/installation/)**, which installs Python and the app's packages for you.
+- **An Anthropic API key** from [console.anthropic.com](https://console.anthropic.com/). The app calls Claude for every note, answer and quiz, and the cost goes on this key.
+- Optional: **Chrome and [Node](https://nodejs.org/)**, only if you want the "Save this paper" browser button.
 
-You need [uv](https://docs.astral.sh/uv/), Node and Chrome.
+You don't need Claude Code or a GitHub account.
+
+## Set it up (once)
+
+1. Get the code: download and unzip it, or `git clone` it.
+2. In a terminal, go to the `backend` folder and copy the settings file:
+   ```sh
+   cd backend
+   cp .env.example .env
+   ```
+3. Open `backend/.env` in a text editor and put your key after `ANTHROPIC_API_KEY=`.
+4. Install everything:
+   ```sh
+   uv sync --extra claude-code
+   ```
+
+## Start it (each time)
+
+From the `backend` folder:
 
 ```sh
-# 1. Backend: also serves the app at http://localhost:8000
-cd backend
-cp .env.example .env            # add your ANTHROPIC_API_KEY
-uv sync --extra claude-code
-uv run --extra claude-code uvicorn app.main:app --reload
-
-# 2. Chrome extension
-cd extension && npm install && npm run build
+uv run --extra claude-code uvicorn app.main:app
 ```
 
-Load the extension:
+Then open **http://localhost:8000** in your browser. Leave the terminal open while you use the app. Press Ctrl+C there to stop it.
 
-1. Open `chrome://extensions` and turn on Developer mode.
-2. Choose **Load unpacked** and select `extension/`.
-3. On any paper page, click the HLRF icon, then **Save this paper**.
+Your papers and progress are saved on your computer in `backend/papers.db`.
 
-> Keep `--extra claude-code` on every `uv sync` and `uv run`. Without it, uv removes the Claude Agent SDK and the agent review stops working. If you'd rather use your Claude subscription than an API key, set `LLM_BACKEND=claude-code` in `.env`.
+## How to use it
 
-Run the tests with `cd backend && uv run --extra claude-code pytest`.
+**Add a paper.** On the **Library** tab, paste a link (arXiv, DOI, PubMed, a journal page or a PDF link) or drop a PDF on the box. If a site blocks downloads, download the PDF yourself and add it together with its link.
 
-## What you get
+**Read it.** Click **Learn**. Each paragraph gets handwritten-style notes on top of the PDF, written as you scroll.
+- Pick who the notes are for: **Outreach** (anyone), **Technical** or **Expert**.
+- **Show originals** switches the notes off. The switch on each note flips just that one.
+- Highlight any text and click **Ask** to ask the tutor about it.
 
-### 📝 Notes drawn on the paper
-The original PDF stays intact. Each paragraph gets plain-language bullets handwritten over it. Figures get circles, arrows and scribbled callouts, and a switch flips any note back to the original text. You can pitch everything at **Outreach**, **Technical** or **Expert** level.
+<img src="docs/images/notes.png" alt="Notes over the AlphaFold paper" width="760">
 
-<img src="docs/images/notes.png" alt="Doodle notes over the AlphaFold paper" width="760">
-
-### ✎ Ask about anything, or write on the whiteboard
-To ask the tutor about a passage, highlight it and click **Ask**. You can also open a paper in **✎ Whiteboard** mode and write on it with a pen or finger. **Ask ✦** then reads your handwriting and pins an answer next to it.
-
-### 🔬 Agent-reviewed figures
-An agent review re-runs the authors' code and tests the paper's claims. It then pins **Data**, **Concern** and **Method** cards on every figure.
-
-<img src="docs/images/figures.png" alt="Figure scribbles and agent-review pins" width="760">
-
-### 🖼️ A graphical abstract and summary cards
-The paper on one slide: the question, what they did, what they found, and the key figures. Below it are cards for the TL;DR, the logic, the evidence and the caveats, plus charts redrawn from numbers checked against the paper.
+**Sum it up.** When you've read it, click **Done? Make graphical abstract & cards** for a one-slide summary and cards with the TL;DR, the logic, the evidence and the caveats.
 
 <img src="docs/images/abstract.png" alt="Graphical abstract" width="760">
 
-### 🔥 Quizzes, streaks and spaced repetition
-Duolingo-style questions about each paper. **Show me the proof** jumps to the exact paragraph behind each answer. Questions come back on a spaced-repetition schedule, and you earn XP, a daily goal and a streak.
+**Test yourself.** Click **Quiz me ✦**. **Show me the proof** jumps to the paragraph behind each answer. The **Revision** tab brings questions back on a spaced-repetition schedule, with XP and a daily streak.
 
 <img src="docs/images/quiz.png" alt="A revision quiz" width="760">
 
-### 🧪 And more
-- **For you**: each day's new papers, ranked for you, with a two-line pitch for each. They come from arXiv, bioRxiv, PubMed topics (any PubMed search, such as `BACH1`, as [Biomed News](https://biomed.news) reports do) and journal feeds: tick Nature, Science, Cell, NEJM and others, or paste any site's RSS or Atom link.
-- **My learning**: a learner profile that the notes, tutor and quizzes adapt to.
-- **Journal club**: your papers become PhD-student agents that meet in rounds. In round 1 they compare every pair of papers, debate where they disagree and propose research directions and hypotheses. In round 2 each paper's agent critiques the hypotheses before they are ranked. Every quote is checked against the papers.
+**Check the paper.** **Run paper2agent review** has an AI agent read the paper and its code, then pin **Data**, **Concern** and **Method** cards on each figure. Choose a *quick* review (5 to 15 minutes). A *full* review re-runs the authors' code and needs the paper2agent skill installed.
 
-<img src="docs/journal-club/journal_club_debate.svg" alt="How a journal club night works: the paper agents map every pair of papers as agreeing, clashing or sharing a limitation, debate the clashes under a PI, and turn consensus, unresolved clashes and shared limitations into ranked research directions and hypotheses" width="760">
+<img src="docs/images/figures.png" alt="Figure notes and review pins" width="760">
 
-<img src="docs/images/journal-club-pair-map.png" alt="The pair map of a journal club night on DESI papers, with the desi2024vi and planck2018vi cell selected: they disagree, with the note and a checked quote from each paper" width="760">
+**Find new papers.** The **For you** tab lists each day's new papers, ranked by what you like. Open **Sources** to choose arXiv categories, bioRxiv subjects, PubMed searches (such as `BACH1`) and journals (Nature, Science, Cell, NEJM and others), or paste any journal's RSS link. **Add to library**, **More like this** and **Not for me** teach the ranking what you like.
 
-## How it fits together
+**My learning** shows what the app has learned about you; the notes, tutor and quizzes adapt to it.
 
-| Part | What it is |
-|---|---|
-| `extension/` | A Chrome extension (MV3, TypeScript) that saves the page or PDF you're on |
-| `backend/` | A FastAPI and SQLite backend that makes every Claude call |
-| `web/` | The reader app: plain HTML and JS, with no build step |
+## Optional: the Chrome button
 
-**Every feature, its code, and its settings are in [docs/features.md](docs/features.md).**
+To save papers from any page with one click:
+
+```sh
+cd extension
+npm install
+npm run build
+```
+
+Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and choose the `extension` folder. On a paper's page, click the HLRF icon, then **Save this paper**. The app must be running.
+
+## If something goes wrong
+
+- **"Is the backend running?"** Start it again with the command above, from the `backend` folder.
+- **Claude errors**: check the key in `backend/.env`, then restart the app.
+- **Always include `--extra claude-code`** in `uv sync` and `uv run`. Without it, the paper review stops working.
+
+Every setting is listed in `backend/.env.example`, and each feature's code is described in [docs/features.md](docs/features.md).
 
 The handwriting font is [xkcd-script](https://github.com/ipython/xkcd-font) (CC BY-NC 3.0). The note style is inspired by [Claire Lamman's annotated papers](https://clairelamman.com/paper_summaries.html).
-
-## Licence
-
-Apache 2.0, see [LICENSE](LICENSE). Built by Team Seedless Grapes: Alex, Chiyun, Jacky, Jialin and Richard.

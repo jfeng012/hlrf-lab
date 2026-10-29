@@ -4,7 +4,6 @@
 //   #/for-you     the latest arXiv listing ranked for you (foryou.js)
 //   #/revision    Revision: Duolingo-style reviews across papers (revision.js)
 //   #/me          My learning: what the app has learned about you, your questions and quizzes
-//   #/club        Journal club: paper agents map, debate and propose directions overnight (club.js)
 // To add a view: write a function that renders into `app` and add a route below.
 
 const app = document.getElementById("app");
@@ -32,20 +31,17 @@ const atLevel = (path) => `${path}?level=${level}`;
 
 const routes = [
   [/^#?\/?$/, library],
-  [/^#\/papers\/(\d+)(?:\/(whiteboard))?$/, paper], // the reader with notes, or the paper as a whiteboard to write on
+  [/^#\/papers\/(\d+)$/, paper],
   [/^#\/for-you(?:\/(\d{4}-\d{2}-\d{2}))?$/, forYou],
   [/^#\/revision$/, revisionPage],
   [/^#\/me$/, me],
-  [/^#\/club$/, clubPage],
-  [/^#\/club\/runs\/([A-Za-z0-9_-]+)$/, clubRun],
-  [/^#\/club\/runs\/([A-Za-z0-9_-]+)\/minutes$/, clubMinutes],
 ];
 
 async function route() {
   const [re, view] = routes.find(([re]) => re.test(location.hash)) ?? [/$/, notFound];
   closeChat();
   closeReview();
-  const tab = location.hash.startsWith("#/for-you") ? "for-you" : location.hash.startsWith("#/club") ? "club" : location.hash === "#/me" ? "me" : location.hash === "#/revision" ? "revision" : "library";
+  const tab = location.hash.startsWith("#/for-you") ? "for-you" : location.hash === "#/me" ? "me" : location.hash === "#/revision" ? "revision" : "library";
   document.querySelectorAll(".tabs a").forEach((a) => a.toggleAttribute("aria-current", a.dataset.tab === tab));
   app.innerHTML = `<p class="muted">Loading…</p>`;
   try {
@@ -90,7 +86,6 @@ async function library() {
           <div class="muted small">${esc(shortAuthors(p.authors))}${p.year ? ` · ${p.year}` : ""}${p.venue ? ` · ${esc(p.venue)}` : ""} · ${p.n_pages} pages${reviewBadge(reviews[p.id], reviewed(p))}</div>
           <div class="paper-actions">
             <a class="btn primary" href="#/papers/${p.id}" title="Read it with doodle notes, then make a graphical abstract and take a quiz">Learn</a>
-            <a class="btn" href="#/papers/${p.id}/whiteboard" title="The paper as printed: write and draw on it, then Ask ✦ about what you wrote">✎ Whiteboard</a>
           </div>
           <button class="btn quiet delete" data-id="${p.id}">Delete</button>
         </div>`,
@@ -176,9 +171,7 @@ function toBase64(file) {
   });
 }
 
-// `mode` "whiteboard": the paper as printed with ✎ Write on (ink.js), to learn it by writing on it and asking.
-async function paper(id, mode) {
-  const whiteboard = mode === "whiteboard";
+async function paper(id) {
   preloadReader(id); // pdf.js, the PDF and the handwriting font load while the paper's details do
   const p = await api(`/papers/${id}`);
   const groups = [...new Set(p.authors.map((a) => a.equal_contribution_group).filter((g) => g != null))];
@@ -209,9 +202,6 @@ async function paper(id, mode) {
         <button class="btn primary" id="quiz">Quiz me ✦</button>
         ${p.feed_id ? `<button class="btn" id="mine" title="Add to the papers For you ranks each day's arXiv listing by (For you → Your papers)"></button>` : ""}
         <button class="btn review-button" id="review">Run paper2agent review</button>
-        ${whiteboard
-          ? `<a class="btn" href="#/papers/${id}" title="Read it with doodle notes">Learn with notes</a>`
-          : `<a class="btn" href="#/papers/${id}/whiteboard" title="The paper as printed, to write and draw on">✎ Whiteboard</a>`}
         <button class="btn quiet" id="delete">Delete</button>
       </div>
     </section>
@@ -230,7 +220,7 @@ async function paper(id, mode) {
     showNotes(on);
     remember("originals", !on);
   });
-  if (whiteboard || recall("originals")) showNotes(false); // a whiteboard starts from the paper as printed
+  if (recall("originals")) showNotes(false);
   const abstractButton = app.querySelector("#abstract");
   const quizButton = app.querySelector("#quiz");
   const hasAbstract = () => p.abstract_levels.includes(level); // abstracts are made per reading level
@@ -266,7 +256,6 @@ async function paper(id, mode) {
   });
   setupReview(app.querySelector("#review"), doc, id, p); // paper2agent review in the background (review.js)
   await renderReader(doc, id, p);
-  if (whiteboard) startWriting();
 }
 
 // "+ Rank For you by this" on a paper's page: adds it to (or removes it from) For you's "Your papers", the papers
