@@ -90,3 +90,6 @@ async function revise(paperIds) {
     overlay.querySelector(".overlay-status").textContent = `Couldn't start a review: ${e.message}`;
   }
 }
+
+// The streak's flame.
+const FLAME = `<svg class="flame" viewBox="0 0 16 20" aria-hidden="true"><path d="M8.6 1c.7 3.4 4.9 5.5 4.9 10.6A5.5 5.5 0 0 1 2.5 12.3c0-2.6 1.4-4.3 2.6-5.5.2 1.5.8 2.6 1.8 3.2C7.3 7 7.4 3.8 8.6 1Z"/></svg>`;

@@ -36,7 +36,7 @@ import pymupdf
 from pydantic import BaseModel, ValidationError
 
 from . import llm  # first: with LLM_BACKEND=claude-code it takes the API key out of the environment, so Claude Code uses your login
-from . import db, feed, pins
+from . import db, pins
 from .schemas import Paper, PaperPins, Pin
 
 log = logging.getLogger(__name__)
@@ -561,7 +561,7 @@ def brief(depth: str) -> str:
 def task(run: Run) -> str:
     p = run.paper
     authors = ", ".join(a.raw for a in p.authors[:8]) + (" et al." if len(p.authors) > 8 else "")
-    arxiv = feed.arxiv_id(p.url, p.arxiv_id)
+    arxiv = pins.arxiv_id_of(p.url, p.arxiv_id)
     return (
         f'Do a {run.depth} review of "{p.title}"' + (f" by {authors}" if authors else "")
         + (f", arXiv:{arxiv}" if arxiv else "") + f" ({p.url}). It is paper.pdf in the work dir."
@@ -845,7 +845,7 @@ DEMO_CLAIM = {"claim": "Demo claim: a real review lists the paper's main claims 
 def demo_pins(run: Run) -> dict:
     """Pins for every target: the shipped ones for its label when the paper has some (arXiv:2506.22373), with a
     placeholder data pin first wherever they lack one."""
-    arxiv = feed.arxiv_id(run.paper.url, run.paper.arxiv_id)
+    arxiv = pins.arxiv_id_of(run.paper.url, run.paper.arxiv_id)
     shipped_path = BACKEND_DIR / "app" / "pins" / f"{(arxiv or '').replace('/', '_')}.json"
     shipped = PaperPins.model_validate_json(shipped_path.read_text()) if arxiv and shipped_path.exists() else None
     by_label = {t.label: t.pins for t in shipped.targets} if shipped else {}

@@ -1,7 +1,6 @@
 // Paper browser: a tiny hash router over the backend API.
 //   #/            library of saved papers
 //   #/papers/:id  one paper's header and the reader (reader.js)
-//   #/for-you     the latest arXiv listing ranked for you (foryou.js)
 //   #/revision    Revision: Duolingo-style reviews across papers (revision.js)
 //   #/me          My learning: what the app has learned about you, your questions and quizzes
 // To add a view: write a function that renders into `app` and add a route below.
@@ -32,7 +31,6 @@ const atLevel = (path) => `${path}?level=${level}`;
 const routes = [
   [/^#?\/?$/, library],
   [/^#\/papers\/(\d+)$/, paper],
-  [/^#\/for-you(?:\/(\d{4}-\d{2}-\d{2}))?$/, forYou],
   [/^#\/revision$/, revisionPage],
   [/^#\/me$/, me],
 ];
@@ -41,7 +39,7 @@ async function route() {
   const [re, view] = routes.find(([re]) => re.test(location.hash)) ?? [/$/, notFound];
   closeChat();
   closeReview();
-  const tab = location.hash.startsWith("#/for-you") ? "for-you" : location.hash === "#/me" ? "me" : location.hash === "#/revision" ? "revision" : "library";
+  const tab = location.hash === "#/me" ? "me" : location.hash === "#/revision" ? "revision" : "library";
   document.querySelectorAll(".tabs a").forEach((a) => a.toggleAttribute("aria-current", a.dataset.tab === tab));
   app.innerHTML = `<p class="muted">Loading…</p>`;
   try {
@@ -200,7 +198,6 @@ async function paper(id) {
         <button class="btn" id="toggle-notes">Show originals</button>
         <button class="btn" id="abstract"></button>
         <button class="btn primary" id="quiz">Quiz me ✦</button>
-        ${p.feed_id ? `<button class="btn" id="mine" title="Add to the papers For you ranks each day's arXiv listing by (For you → Your papers)"></button>` : ""}
         <button class="btn review-button" id="review">Run paper2agent review</button>
         <button class="btn quiet" id="delete">Delete</button>
       </div>
@@ -248,37 +245,12 @@ async function paper(id) {
     reloadNotes(doc);
   });
   quizButton.addEventListener("click", () => startQuiz(id));
-  const mineButton = app.querySelector("#mine");
-  if (mineButton) wireYourPapers(mineButton, p);
   app.querySelector("#delete").addEventListener("click", async () => {
     await deletePaper(id);
     location.hash = "#/";
   });
   setupReview(app.querySelector("#review"), doc, id, p); // paper2agent review in the background (review.js)
   await renderReader(doc, id, p);
-}
-
-// "+ Rank For you by this" on a paper's page: adds it to (or removes it from) For you's "Your papers", the papers
-// the daily arXiv ranking learns from (POST/DELETE /feed/mine).
-function wireYourPapers(button, p) {
-  const show = () => {
-    button.textContent = p.in_your_papers ? "✓ For you ranks by this" : "＋ Rank For you by this";
-    button.setAttribute("aria-pressed", p.in_your_papers);
-  };
-  show();
-  button.addEventListener("click", async () => {
-    button.disabled = true;
-    try {
-      if (p.in_your_papers) await api(`/feed/mine/${p.feed_id}`, { method: "DELETE" });
-      else await api("/feed/mine", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: p.feed_id }) });
-      p.in_your_papers = !p.in_your_papers;
-      show();
-    } catch (e) {
-      button.textContent = `Couldn't update: ${e.message}`;
-    } finally {
-      button.disabled = false;
-    }
-  });
 }
 
 const FACT_KINDS = {
@@ -350,7 +322,7 @@ async function deletePaper(id) {
   await api(`/papers/${id}`, { method: "DELETE" });
 }
 
-// Errors carry the backend's `detail` (a message, or {reason, message} from the feed routes) and the status.
+// Errors carry the backend's `detail` (a message, or {reason, message}) and the status.
 async function api(path, options) {
   const res = await fetch(path, options);
   if (!res.ok) {

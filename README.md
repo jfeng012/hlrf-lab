@@ -1,6 +1,6 @@
 # HLRF: understand a paper in five minutes
 
-HLRF turns a research paper into something you can get through quickly. It writes plain-language notes over the original PDF, answers your questions about any passage, quizzes you, and finds new papers for you each day.
+HLRF turns a research paper into something you can get through quickly. It writes plain-language notes over the original PDF, answers your questions about any passage, and quizzes you so it sticks.
 
 It runs on your own computer. You open it in your browser at http://localhost:8000.
 
@@ -40,7 +40,7 @@ Your papers and progress are saved on your computer in `backend/papers.db`.
 
 ## How to use it
 
-**Add a paper.** On the **Library** tab, paste a link (arXiv, DOI, PubMed, a journal page or a PDF link) or drop a PDF on the box. If a site blocks downloads, download the PDF yourself and add it together with its link.
+**Add a paper.** On the **Library** tab, paste a link (arXiv, DOI, a journal or PMC page, or a PDF link) or drop a PDF on the box. If a site blocks downloads, download the PDF yourself and add it together with its link.
 
 **Read it.** Click **Learn**. Each paragraph gets handwritten-style notes on top of the PDF, written as you scroll.
 - Pick who the notes are for: **Outreach** (anyone), **Technical** or **Expert**.
@@ -60,8 +60,6 @@ Your papers and progress are saved on your computer in `backend/papers.db`.
 **Check the paper.** **Run paper2agent review** has an AI agent read the paper and its code, then pin **Data**, **Concern** and **Method** cards on each figure. Choose a *quick* review (5 to 15 minutes). A *full* review re-runs the authors' code and needs the paper2agent skill installed.
 
 <img src="docs/images/figures.png" alt="Figure notes and review pins" width="760">
-
-**Find new papers.** The **For you** tab lists each day's new papers, ranked by what you like. Open **Sources** to choose arXiv categories, bioRxiv subjects, PubMed searches (such as `BACH1`) and journals (Nature, Science, Cell, NEJM and others), or paste any journal's RSS link. **Add to library**, **More like this** and **Not for me** teach the ranking what you like.
 
 **My learning** shows what the app has learned about you; the notes, tutor and quizzes adapt to it.
 

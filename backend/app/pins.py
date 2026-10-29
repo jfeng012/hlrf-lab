@@ -16,12 +16,22 @@ from pathlib import Path
 import pymupdf
 from pydantic import ValidationError
 
-from . import db, feed
+from . import db
 from .abstract import running_bands
 from .extract import pdf_pages
 from .schemas import Paper, PaperPins, PinTarget
 
 PINS_DIR = Path(__file__).parent / "pins"
+# New-style (2410.01234) and old-style (hep-th/0101001) arXiv identifiers, without the version. Old-style ids need a
+# real archive name, so that other links' paths (inspirehep.net/authors/1960608) aren't read as ids.
+OLD_ARCHIVES = (
+    "acc-phys|adap-org|alg-geom|ao-sci|astro-ph|atom-ph|bayes-an|chao-dyn|chem-ph|cmp-lg|comp-gas|cond-mat|cs|dg-ga|"
+    "funct-an|gr-qc|hep-ex|hep-lat|hep-ph|hep-th|math|math-ph|mtrl-th|nlin|nucl-ex|nucl-th|patt-sol|physics|plasm-ph|"
+    "q-alg|q-bio|quant-ph|solv-int|supr-con"
+)
+ARXIV_ID = rf"\d{{4}}\.\d{{4,5}}|(?:{OLD_ARCHIVES})(?:\.[A-Z]{{2}})?/\d{{7}}"
+ARXIV_URL = re.compile(rf"arxiv\.org/(?:abs|pdf|html)/({ARXIV_ID})(?:v\d+)?", re.I)
+ARXIV_CLAIM = re.compile(rf"^(?:arxiv:)?\s*({ARXIV_ID})(?:v\d+)?$", re.I)
 CAPTION_GAP = 40  # PDF points: how far below a figure its caption may start, or above a table its caption may end
 FIGURE_REACH = 80  # ...though a figure drawn with blank space around it can end this far from its caption
 FIGURE_GAP = 15  # the most whitespace between the plots and labels of one figure...
@@ -46,6 +56,15 @@ CAPTION = re.compile(
 log = logging.getLogger(__name__)
 
 
+
+def arxiv_id_of(url: str, claimed: str | None = None) -> str | None:
+    """A paper's arXiv id, from its URL or else the id read from the paper (e.g. "arXiv:2410.01234v2")."""
+    if m := ARXIV_URL.search(url):
+        return m.group(1)
+    if claimed and (m := ARXIV_CLAIM.match(claimed.strip())):
+        return m.group(1)
+    return None
+
 def load(arxiv_id: str) -> PaperPins | None:
     path = shipped_path(arxiv_id)
     return PaperPins.model_validate_json(path.read_text()) if path.exists() else None
@@ -57,7 +76,7 @@ def shipped_path(arxiv_id: str) -> Path:
 
 def has_pins(paper_id: int, url: str, arxiv_id: str | None) -> bool:
     """Whether the paper has pins, cheaply (no PDF or page parsing): for the library's "AI reviewed" filter."""
-    arxiv_id = feed.arxiv_id(url, arxiv_id)
+    arxiv_id = arxiv_id_of(url, arxiv_id)
     return db.has_paper_pins(paper_id) or bool(arxiv_id and shipped_path(arxiv_id).exists())
 
 
@@ -71,7 +90,7 @@ def for_paper(paper_id: int, paper: Paper) -> PaperPins | None:
     the figures and tables they fit. Boxes are measured on one version of the PDF, so a figure only gets its pins when
     this PDF has its caption right against the box; on another version they are dropped, never misplaced."""
     pins = db.get_paper_pins(paper_id)
-    if not pins and (arxiv_id := feed.arxiv_id(paper.url, paper.arxiv_id)):
+    if not pins and (arxiv_id := arxiv_id_of(paper.url, paper.arxiv_id)):
         pins = load(arxiv_id)
     if not pins:
         return None
@@ -108,7 +127,7 @@ def problems(pins: PaperPins, paper: Paper, found: list[PinTarget] | None = None
                    "authors' notebooks re-run and the claims tested, 17 Oct 2026\"")
     if pins.verdict and len(pins.verdict.split()) > VERDICT_WORDS:
         out.append(f"`verdict` has {len(pins.verdict.split())} words: give the review's bottom line in 1-2 sentences (at most {VERDICT_WORDS} words)")
-    if pins.arxiv_id and (own := feed.arxiv_id(paper.url, paper.arxiv_id)) and pins.arxiv_id != own:
+    if pins.arxiv_id and (own := arxiv_id_of(paper.url, paper.arxiv_id)) and pins.arxiv_id != own:
         out.append(f"`arxiv_id` is {pins.arxiv_id} but this paper is {own}: use {own} (no version)")
     if not pins.targets:
         out.append("no targets: give every figure and table in targets.json a Data provenance pin")

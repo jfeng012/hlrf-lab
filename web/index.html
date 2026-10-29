@@ -6,28 +6,22 @@
     <title>HLRF</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <!-- pdf.js (reader.js), the handwriting font and MathJax -->
+    <!-- pdf.js (reader.js) and the handwriting font -->
     <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin />
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
-    <!-- STIX Two: the typeface of scientific journals, for paper titles everywhere and abstracts in For you. It loads
+    <!-- STIX Two: the typeface of scientific journals, for paper titles. It loads
          without holding up the page or its scripts (media="print" until it has arrived; Georgia until then). -->
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=STIX+Two+Text:ital,wght@0,400;0,500;0,600;1,400&display=swap" media="print" onload="this.media = 'all'" />
     <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=STIX+Two+Text:ital,wght@0,400;0,500;0,600;1,400&display=swap" /></noscript>
     <!-- Inter: the interface's type -->
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
     <link rel="stylesheet" href="style.css" />
-    <script>
-      // arXiv titles and abstracts carry inline LaTeX ($\Lambda$CDM). MathJax itself loads the first time For you
-      // typesets (typeset in foryou.js).
-      window.MathJax = { tex: { inlineMath: [["$", "$"], ["\\(", "\\)"]] } };
-    </script>
   </head>
   <body>
     <header class="topbar">
       <a class="logo" href="#/">HLRF</a>
       <nav class="tabs">
         <a href="#/" data-tab="library">Library</a>
-        <a href="#/for-you" data-tab="for-you">For you</a>
         <a href="#/revision" data-tab="revision">Revision</a>
         <a href="#/me" data-tab="me">My learning</a>
       </nav>
@@ -41,7 +35,6 @@
     <script src="abstract.js"></script>
     <script src="cards.js"></script>
     <script src="quiz.js"></script>
-    <script src="foryou.js"></script>
     <script src="review.js"></script>
     <script src="revision.js"></script>
     <script src="app.js"></script>
